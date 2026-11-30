@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Futuria · Isla 01</title>
+    <meta name="description" content="Piloto visual de FUTURIA: una isla donde cambias las condiciones, provocas eventos y ves las consecuencias." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800;900&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <div id="stage"></div>
+
+    <header class="topbar glass">
+      <div class="brand">
+        <span class="logo">FUTURIA</span>
+        <span class="world">Isla 01</span>
+      </div>
+      <div class="clock">
+        <div class="year" id="year">2026</div>
+        <div class="months"><div class="months-fill" id="monthsFill"></div></div>
+      </div>
+      <div class="playback">
+        <button id="play" class="btn primary" title="Avanzar el tiempo">▶ Jugar</button>
+        <div class="speed" role="group" aria-label="Velocidad">
+          <button data-speed="1" class="chip on">×1</button>
+          <button data-speed="2" class="chip">×2</button>
+          <button data-speed="4" class="chip">×4</button>
+        </div>
+      </div>
+      <div class="indicators" id="indicators"></div>
+    </header>
+
+    <aside class="panel glass left" id="panel-conditions" data-panel="conditions">
+      <h2>Condiciones</h2>
+      <p class="hint">Cambia las reglas de la isla. El efecto no siempre es inmediato.</p>
+      <div id="policies"></div>
+    </aside>
+
+    <aside class="panel glass right" id="panel-world" data-panel="world">
+      <h2>Provocar un evento</h2>
+      <div id="events" class="events"></div>
+      <h2 class="mt">Versiones del mundo</h2>
+      <p class="hint">Copia el presente y prueba otras decisiones. Compara los futuros en la gráfica.</p>
+      <div id="branches" class="branches"></div>
+      <button id="fork" class="btn ghost full">＋ Crear versión desde hoy</button>
+    </aside>
+
+    <section class="bottom glass" data-panel="chart">
+      <div class="chart-wrap">
+        <div class="chart-head">
+          <div class="chart-tabs" id="chartTabs"></div>
+        </div>
+        <canvas id="chart"></canvas>
+      </div>
+      <div class="feed">
+        <h3>¿Qué está pasando?</h3>
+        <ol id="feed"></ol>
+      </div>
+    </section>
+
+    <nav class="mobile-tabs glass">
+      <button data-tab="conditions">Condiciones</button>
+      <button data-tab="world">Eventos y versiones</button>
+      <button data-tab="chart">Gráfica</button>
+    </nav>
+
+    <div class="intro" id="intro">
+      <div class="intro-card glass">
+        <div class="logo big">FUTURIA</div>
+        <h1>Isla 01</h1>
+        <p id="introText"></p>
+        <ul class="goals">
+          <li><b>Cambia las condiciones</b> con los controles de la izquierda.</li>
+          <li><b>Provoca eventos</b>: una sequía, un huracán, un auge turístico.</li>
+          <li><b>Crea versiones del mundo</b> para probar otro camino y comparar.</li>
+        </ul>
+        <p class="goal">Reto: llega a <b>2046</b> con agua para todos y bienestar alto.</p>
+        <button id="start" class="btn primary big">Entrar a la isla</button>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
