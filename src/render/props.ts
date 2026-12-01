@@ -13,6 +13,7 @@ import {
   LAKE_R,
   TOWN,
   TOWN_R,
+  PLAZA_R,
   heightAt,
   isFarm,
   isLake,
@@ -21,13 +22,16 @@ import {
 } from './terrain';
 
 const dummy = new THREE.Object3D();
+const WIN_DAY = new THREE.Color('#24394a');
+const WIN_LIT = new THREE.Color('#ffc45e');
+const WIN_DARK = new THREE.Color('#141c24');
 const tmpColor = new THREE.Color();
 
-function std(color: string, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) {
+export function std(color: string, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.8, metalness: 0, ...extra });
 }
 
-function shadowed<T extends THREE.Object3D>(o: T): T {
+export function shadowed<T extends THREE.Object3D>(o: T): T {
   o.traverse((c) => {
     if ((c as THREE.Mesh).isMesh) {
       c.castShadow = true;
@@ -172,6 +176,7 @@ interface Lot {
   body: THREE.Color;
   roof: THREE.Color;
   hash: number;
+  lit: number;
 }
 
 export class Town {
@@ -195,6 +200,7 @@ export class Town {
           const z = TOWN.y + gz * step + 0.35 + (r() - 0.5) * 0.3;
           const y = heightAt(x, z);
           if (!isTown(x, z, 1) || y < 0.6) continue;
+          if (Math.hypot(x - TOWN.x, z - TOWN.y) < PLAZA_R + 1.6) continue; // plaza
           const tall = Math.hypot(x - TOWN.x, z - TOWN.y) < 7 ? 1.6 : 1;
           this.lots.push({
             x,
@@ -207,6 +213,7 @@ export class Town {
             body: new THREE.Color(bodyCols[Math.floor(r() * bodyCols.length)]),
             roof: new THREE.Color(roofCols[Math.floor(r() * roofCols.length)]),
             hash: r(),
+            lit: r(),
           });
         }
       }
@@ -219,10 +226,10 @@ export class Town {
     roof.rotateY(Math.PI / 4);
     roof.scale(1.38, 1, 1.38);
     roof.translate(0, 0.35, 0);
-    const win = new THREE.BoxGeometry(1.02, 0.18, 1.02);
+    const win = new THREE.BoxGeometry(1.03, 0.32, 1.03);
     this.bodies = new THREE.InstancedMesh(box, std('#ffffff', { roughness: 0.85 }), n);
     this.roofs = new THREE.InstancedMesh(roof, std('#ffffff', { flatShading: true }), n);
-    this.windows = new THREE.InstancedMesh(win, std('#2e4a5e', { roughness: 0.3, metalness: 0.2 }), n);
+    this.windows = new THREE.InstancedMesh(win, new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), n);
     for (const m of [this.bodies, this.roofs, this.windows]) {
       m.castShadow = true;
       m.receiveShadow = true;
@@ -232,7 +239,31 @@ export class Town {
     this.lots.forEach((l, i) => {
       this.bodies.setColorAt(i, l.body);
       this.roofs.setColorAt(i, l.roof);
+      this.windows.setColorAt(i, WIN_DAY);
     });
+  }
+
+  /** Puertas de las casas, de la más cercana a la plaza a la más lejana. */
+  get doors(): { x: number; z: number }[] {
+    return this.lots.map((l) => ({ x: l.x, z: l.z + l.d / 2 + 0.5 }));
+  }
+
+  private nightKey = -1;
+  private abandonNow = 0;
+  /** Enciende ventanas de noche. hour sirve para apagar algunas de madrugada. */
+  setNight(night: number, hour: number) {
+    const late = hour > 0.5 && hour < 5 ? 0.55 : hour >= 22 || hour <= 0.5 ? 0.2 : 0;
+    const key = Math.round(night * 20) * 100 + Math.round(late * 10) * 10 + Math.round(this.abandonNow * 9);
+    if (key === this.nightKey) return;
+    this.nightKey = key;
+    for (let i = 0; i < this.lots.length; i++) {
+      const l = this.lots[i];
+      const abandoned = l.hash < this.abandonNow * 0.45;
+      const on = !abandoned && l.lit > late && l.lit > 0.08;
+      tmpColor.copy(WIN_DAY).lerp(on ? WIN_LIT : WIN_DARK, night);
+      this.windows.setColorAt(i, tmpColor);
+    }
+    if (this.windows.instanceColor) this.windows.instanceColor.needsUpdate = true;
   }
 
   get capacity() {
@@ -246,6 +277,8 @@ export class Town {
     if (show === this.shown && ak === this.abandonKey) return;
     this.shown = show;
     this.abandonKey = ak;
+    this.abandonNow = abandon;
+    this.nightKey = -1;
     const gray = new THREE.Color('#8f8b84');
     const grayRoof = new THREE.Color('#5d5955');
     for (let i = 0; i < show; i++) {
@@ -279,7 +312,8 @@ export class Town {
 
 export class Hotels {
   group = new THREE.Group();
-  private items: THREE.Object3D[] = [];
+  items: THREE.Object3D[] = [];
+  private glass: THREE.MeshStandardMaterial | null = null;
   private targets: number[] = [];
 
   constructor() {
@@ -304,6 +338,7 @@ export class Hotels {
     for (const s of spots) if (chosen.every((c) => Math.hypot(c.x - s.x, c.z - s.z) > 6)) chosen.push(s);
     const r = rng(3);
     const glass = std('#3d7ea6', { roughness: 0.2, metalness: 0.3 });
+    this.glass = glass;
     chosen.slice(0, 14).forEach((s, i) => {
       const g = new THREE.Group();
       const floors = 3 + Math.floor(r() * 5);
@@ -340,6 +375,12 @@ export class Hotels {
       this.targets.push(0);
       this.group.add(g);
     });
+  }
+
+  setNight(night: number) {
+    if (!this.glass) return;
+    this.glass.emissive.set('#ffcf7a');
+    this.glass.emissiveIntensity = night * 1.1;
   }
 
   update(level: number) {
@@ -413,7 +454,7 @@ export class Boats {
 
 export class DesalPlants {
   group = new THREE.Group();
-  private plants: THREE.Group[] = [];
+  plants: THREE.Group[] = [];
   private targets = [0, 0, 0];
 
   constructor() {

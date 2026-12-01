@@ -11,6 +11,9 @@ Este repositorio contiene el **primer piloto visual jugable**: la Isla 01, un di
 - **Ver las consecuencias en la isla**: el bosque se reduce y quedan tocones, el lago baja y aparece el barro, el pasto y los cultivos se secan, aparecen hoteles, barcos, plantas desalinizadoras, molinos y paneles, la bruma cubre la isla, las casas se abandonan, llueve con el huracán.
 - **Entender por qué**: la bitácora "¿Qué está pasando?" explica las causas cuando algo cambia (por ejemplo, cuántos años de agua quedan).
 - **Crear versiones del mundo**: copiar el presente y probar otro camino (hasta 4 universos), y comparar sus futuros en la gráfica.
+- **Vida en la isla**: 72 habitantes con rutina diaria (duermen, trabajan, van a la playa o a la plaza), energía y ánimo, y pensamientos que dependen de lo que pasa en el mundo. Ocho personajes con nombre (pescadora, profesora, alcaldesa, guía, agricultor, leñador, ingeniera de agua y un estudiante): clic para ver su ficha y seguirlos con la cámara.
+- **Día y noche**: luces en ventanas, faroles y hoteles; carros en las calles y botes de pesca que salen de madrugada.
+- **Dilemas**: cada cierto tiempo un habitante pide una decisión y la respuesta cambia el mundo.
 - **Reto**: llegar a 2046 con agua para todos y bienestar alto.
 
 ## Cómo correrlo
@@ -34,7 +37,9 @@ src/
     engine.ts   Universos paralelos: ramas, historia, bitácora
     insights.ts Mensajes de causa y efecto
     visuals.ts  Traduce el estado a "canales visuales" de 0 a 1
-  render/   Escena 3D (Three.js): relieve, bosque, pueblo, hoteles, barcos, plantas, clima
+    life.ts     Habitantes: rutina, oficio, necesidades y pensamientos (no cambia las ecuaciones, las refleja)
+    dilemmas.ts Peticiones de los habitantes con dos opciones y sus efectos
+  render/   Escena 3D (Three.js): relieve, bosque, pueblo, hoteles, barcos, plantas, clima, día y noche, personas y carros
   ui/       Interfaz HTML: indicadores, controles, eventos, versiones, gráfica
 tests/      Pruebas del modelo
 docs/       Arquitectura (incluida la migración a Unreal) y guía de estilo para el equipo de arte

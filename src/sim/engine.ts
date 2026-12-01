@@ -3,6 +3,7 @@
 // de una rama para probar otras decisiones desde ese punto.
 
 import { INITIAL_POLICIES, INITIAL_STATE, step, triggerEvent } from './isla01';
+import type { Dilemma } from './dilemmas';
 import { detectConsequences } from './insights';
 import type { EventId, Policies, Snapshot, WorldState } from './types';
 
@@ -16,6 +17,8 @@ export interface Branch {
   /** Momento (años) en que nació de otra rama. */
   desde: number;
   log: LogEntry[];
+  /** Dilemas ya respondidos en esta versión del mundo. */
+  dilemas: string[];
 }
 
 export interface LogEntry {
@@ -56,6 +59,7 @@ export class Universe {
       history: history.map((h) => ({ t: h.t, state: h.state })),
       desde,
       log: [],
+      dilemas: [],
     };
     this.branches.push(b);
     return b;
@@ -70,6 +74,7 @@ export class Universe {
     if (!this.canFork()) return null;
     const src = this.active;
     const b = this.makeBranch(structuredClone(src.state), { ...src.policies }, src.state.t, src.history);
+    b.dilemas = [...src.dilemas];
     b.log.push({ t: src.state.t, tipo: 'decision', texto: `Nace ${b.nombre} como copia de ${src.nombre}.` });
     this.activeId = b.id;
     return b;
@@ -82,6 +87,17 @@ export class Universe {
   trigger(id: EventId) {
     const b = this.active;
     b.state = triggerEvent(b.state, id);
+  }
+
+  /** Aplica la opción elegida de un dilema en la versión activa. */
+  resolveDilemma(d: Dilemma, option: 0 | 1) {
+    const b = this.active;
+    const o = d.opciones[option];
+    const r = o.apply(b.state, b.policies);
+    b.state = r.s;
+    b.policies = r.p;
+    b.dilemas.push(d.id);
+    b.log.push({ t: b.state.t, tipo: 'decision', texto: `${d.quien}: ${o.resultado}` });
   }
 
   /** Avanza un mes la rama activa. Devuelve los mensajes de consecuencias nuevos. */

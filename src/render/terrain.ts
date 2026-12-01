@@ -16,6 +16,10 @@ export const LAKE_R = 7;
 export const LAKE_BOTTOM = 2.6;
 export const LAKE_FULL = 4.6;
 export const FARM = new THREE.Vector2(-14, 20);
+/** Cuadras del pueblo: las calles pasan por TOWN + k * BLOCK + STREET_OFFSET. */
+export const BLOCK = 4.4;
+export const STREET_OFFSET = 2.55;
+export const PLAZA_R = 5.2;
 
 function islandRadius(angle: number): number {
   return 47 + 6 * (fbm(Math.cos(angle) * 1.5 + 3, Math.sin(angle) * 1.5 + 3, 3, 7) - 0.5) * 2;
@@ -84,7 +88,8 @@ const C = {
   rock: new THREE.Color('#8d8a83'),
   rockDark: new THREE.Color('#7d756a'),
   town: new THREE.Color('#d9cdb4'),
-  street: new THREE.Color('#9b968c'),
+  street: new THREE.Color('#8e8b86'),
+  plaza: new THREE.Color('#e6dccb'),
   mud: new THREE.Color('#7b6a4f'),
   mudDry: new THREE.Color('#b59d70'),
 };
@@ -147,10 +152,11 @@ export class Terrain {
         c.lerp(tmp, forestish);
         if (slope > 0.9 || h > 13) c.lerp(n > 0.5 ? C.rock : C.rockDark, Math.min(1, smoothstep(0.9, 1.5, slope) * 0.85 + smoothstep(13, 16, h) * 0.8));
         if (isTown(x, z, -3)) {
-          const gx = Math.abs(((x - TOWN.x) / 4.4) % 1);
-          const gz = Math.abs(((z - TOWN.y) / 4.4) % 1);
-          const street = gx < 0.16 || gz < 0.16;
-          c.copy(street ? C.street : C.town);
+          const gx = (((x - TOWN.x - STREET_OFFSET) / BLOCK) % 1 + 1.5) % 1 - 0.5;
+          const gz = (((z - TOWN.y - STREET_OFFSET) / BLOCK) % 1 + 1.5) % 1 - 0.5;
+          const street = Math.abs(gx) < 0.12 || Math.abs(gz) < 0.12;
+          const plaza = Math.hypot(x - TOWN.x, z - TOWN.y) < PLAZA_R;
+          c.copy(plaza ? C.plaza : street ? C.street : C.town);
         }
         // Orilla y fondo del lago: barro que aparece cuando el lago baja
         if (isLake(x, z)) {

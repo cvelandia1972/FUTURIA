@@ -19,6 +19,7 @@
       </div>
       <div class="clock">
         <div class="year" id="year">2026</div>
+        <div class="hour" id="hour">07:00</div>
         <div class="months"><div class="months-fill" id="monthsFill"></div></div>
       </div>
       <div class="playback">
@@ -27,6 +28,7 @@
           <button data-speed="1" class="chip on">×1</button>
           <button data-speed="2" class="chip">×2</button>
           <button data-speed="4" class="chip">×4</button>
+          <button data-speed="8" class="chip">×8</button>
         </div>
       </div>
       <div class="indicators" id="indicators"></div>
@@ -75,9 +77,47 @@
           <li><b>Cambia las condiciones</b> con los controles de la izquierda.</li>
           <li><b>Provoca eventos</b>: una sequía, un huracán, un auge turístico.</li>
           <li><b>Crea versiones del mundo</b> para probar otro camino y comparar.</li>
+          <li><b>Conoce a la gente</b>: haz clic en un habitante para ver cómo está y qué piensa. Te pedirán decisiones.</li>
         </ul>
         <p class="goal">Reto: llega a <b>2046</b> con agua para todos y bienestar alto.</p>
         <button id="start" class="btn primary big">Entrar a la isla</button>
+      </div>
+    </div>
+
+    <div id="labels" class="labels"></div>
+
+    <div class="cast glass" id="castBar"><span class="cast-lbl">Habitantes</span><div id="cast" class="cast-list"></div></div>
+
+    <div class="popups" id="popups"></div>
+
+    <aside class="person-card glass" id="personCard" hidden>
+      <div class="pc-head">
+        <div class="pc-avatar" id="pcAvatar">🙂</div>
+        <div>
+          <div class="pc-name" id="pcName"></div>
+          <div class="pc-role" id="pcRole"></div>
+        </div>
+        <button class="pc-x" id="pcClose" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="pc-doing" id="pcDoing"></div>
+      <div class="pc-job" id="pcJob"></div>
+      <div class="pc-need"><span>⚡ Energía</span><div class="pc-bar" id="pcEnergy"><i></i></div></div>
+      <div class="pc-need"><span><b id="pcMoodFace">🙂</b> Ánimo</span><div class="pc-bar" id="pcMood"><i></i></div></div>
+      <p class="pc-thought" id="pcThought"></p>
+      <button class="btn ghost full" id="pcFollow">🎥 Seguir</button>
+    </aside>
+
+    <div class="dilemma" id="dilemma" hidden>
+      <div class="dl-card glass">
+        <div class="dl-head">
+          <div class="pc-avatar big" id="dlAvatar"></div>
+          <div>
+            <div class="dl-kicker">Te piden una decisión</div>
+            <div class="dl-who" id="dlWho"></div>
+          </div>
+        </div>
+        <p class="dl-q" id="dlQ"></p>
+        <div class="dl-opts" id="dlOpts"></div>
       </div>
     </div>
 

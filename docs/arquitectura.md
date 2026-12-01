@@ -12,6 +12,8 @@
 2. **Puente visual** (`src/sim/visuals.ts` y la sección `visuals` de `isla01.ts`). Dice qué variable mueve qué efecto en pantalla, por ejemplo `bosque → cantidad de árboles` o `contaminación → bruma`. Es la sección nueva del esquema de mundos propuesta en la auditoría. El render solo recibe estos canales, nunca las ecuaciones.
 3. **Render** (`src/render`). Three.js con cámara ortográfica isométrica. Las piezas (árboles, casas, hoteles, barcos, plantas, molinos) son geometría provisional generada por código; el kit final lo hará el modelador en glTF.
 
+4. **Vida** (`src/sim/life.ts`, `src/sim/dilemmas.ts`). Habitantes con rutina y necesidades, y dilemas. Es lógica pura como la simulación: recibe un mapa de lugares que arma el render (`src/render/town-life.ts`). La vida refleja el modelo (cuántos trabajan en cada oficio, cómo se sienten) pero no altera sus ecuaciones; solo los dilemas cambian el estado o las condiciones, igual que lo haría quien juega.
+
 ## Por qué así
 
 - **El World Compiler podrá producir mundos nuevos** escribiendo especificaciones como `isla01.ts` (variables, políticas, eventos, visuales) sin tocar el render.

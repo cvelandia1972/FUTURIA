@@ -3,10 +3,21 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import type { Life, LifeMap } from '../sim/life';
 import type { VisualState } from '../sim/visuals';
 import { lerp } from './noise';
 import { Boats, DesalPlants, Farms, Forest, Hotels, Lake, Sky, Town, WindFarm } from './props';
-import { HALF, SIZE, Terrain } from './terrain';
+import { HALF, SIZE, Terrain, heightAt } from './terrain';
+import { FishingBoats, Harbor, PeopleView, Plaza, Sawmill, StreetLamps, Traffic, buildLifeMap } from './town-life';
+
+/** Lo que la vida del pueblo le pide a la escena en cada cuadro. */
+export interface LifeFrame {
+  /** Segundos de juego que avanzaron (0 en pausa). */
+  simDt: number;
+  cars: number;
+  fishers: number;
+  tala: number;
+}
 
 const CHANNELS = ['arboles', 'nivelLago', 'sequedad', 'bruma', 'casas', 'hoteles', 'barcos', 'plantasAgua', 'molinos', 'abandono'] as const;
 
@@ -25,6 +36,17 @@ export class IslandScene {
   private farms = new Farms();
   private lake = new Lake();
   private sky = new Sky();
+  private plaza = new Plaza();
+  private harbor = new Harbor();
+  private sawmill = new Sawmill();
+  private lamps = new StreetLamps();
+  private traffic = new Traffic();
+  private fishing = new FishingBoats(this.harbor);
+  private people: PeopleView | null = null;
+  private life: Life | null = null;
+  private moon: THREE.DirectionalLight;
+  private raycaster = new THREE.Raycaster();
+  followIndex = -1;
   private sun: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
   private water: THREE.Mesh;
@@ -57,7 +79,11 @@ export class IslandScene {
     this.controls.maxZoom = 4;
     this.controls.screenSpacePanning = true;
     this.controls.zoomToCursor = true;
-    this.controls.target.set(9, 0, 9);
+    // Arranca cerca del pueblo para ver la vida; con la rueda se ve toda la isla
+    this.controls.target.set(11, 0, 13);
+    this.camera.position.add(new THREE.Vector3(11, 0, 13));
+    this.camera.zoom = 1.6;
+    this.camera.updateProjectionMatrix();
 
     this.scene.background = new THREE.Color('#bfe6f2');
     this.scene.fog = this.fog;
@@ -78,6 +104,10 @@ export class IslandScene {
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.4;
     this.scene.add(this.sun);
+    this.scene.add(this.sun.target);
+    this.moon = new THREE.DirectionalLight('#9fb6ff', 0);
+    this.moon.position.set(50, 90, -30);
+    this.scene.add(this.moon);
 
     // Diorama: bloque de tierra con estratos bajo el agua
     this.scene.add(this.makeBase());
@@ -102,7 +132,22 @@ export class IslandScene {
     this.water.receiveShadow = true;
     this.scene.add(this.water);
 
-    for (const g of [this.forest.group, this.town.group, this.hotels.group, this.boats.group, this.desal.group, this.wind.group, this.farms.group, this.sky.group]) {
+    for (const g of [
+      this.forest.group,
+      this.town.group,
+      this.hotels.group,
+      this.boats.group,
+      this.desal.group,
+      this.wind.group,
+      this.farms.group,
+      this.sky.group,
+      this.plaza.group,
+      this.harbor.group,
+      this.sawmill.group,
+      this.lamps.group,
+      this.traffic.group,
+      this.fishing.group,
+    ]) {
       this.scene.add(g);
     }
     this.scene.add(this.lake.mesh);
@@ -151,6 +196,61 @@ export class IslandScene {
     return g;
   }
 
+  /** Lugares de la isla para la simulación de habitantes. */
+  lifeMap(): LifeMap {
+    return buildLifeMap({
+      doors: this.town.doors,
+      hotels: this.hotels.items.map((h) => ({ x: h.position.x, z: h.position.z })),
+      plants: this.desal.plants.map((g) => ({ x: g.position.x - 2, z: g.position.z + 3 })),
+      plaza: this.plaza,
+      harbor: this.harbor,
+      sawmill: this.sawmill,
+    });
+  }
+
+  attachLife(life: Life) {
+    this.life = life;
+    this.people = new PeopleView(life);
+    this.scene.add(this.people.group);
+  }
+
+  /** Persona bajo el puntero (coordenadas de pantalla), o -1. */
+  pickPerson(clientX: number, clientY: number): number {
+    if (!this.people) return -1;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    return this.people.pick(this.raycaster);
+  }
+
+  select(index: number) {
+    if (this.people) this.people.selected = index;
+  }
+
+  follow(index: number) {
+    this.followIndex = index;
+    if (index >= 0 && this.camera.zoom < 2.2) {
+      this.camera.zoom = 2.2;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  isPersonVisible(index: number): boolean {
+    return !!this.people?.visible[index];
+  }
+
+  /** Posición en pantalla (px) de un punto del mundo; null si está detrás. */
+  toScreen(x: number, y: number, z: number): { x: number; y: number } | null {
+    const v = new THREE.Vector3(x, y, z).project(this.camera);
+    if (v.z > 1) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
+  }
+
+  groundAt(x: number, z: number) {
+    return Math.max(0.15, heightAt(x, z));
+  }
+
   resize() {
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
@@ -188,7 +288,7 @@ export class IslandScene {
     this.terrain.paint(c.sequedad, c.nivelLago);
   }
 
-  frame() {
+  frame(lf: LifeFrame = { simDt: 0, cars: 0, fishers: 0, tala: 0 }) {
     this.timer.update();
     const dt = Math.min(0.05, this.timer.getDelta());
     const time = this.timer.getElapsed();
@@ -202,19 +302,35 @@ export class IslandScene {
     }
     const haze = this.cur.bruma ?? 0;
 
-    // Cielo, niebla y luz según contaminación, sequía y tormenta
+    // Hora del día: posición del sol, colores del cielo y luces del pueblo
+    const hour = this.life?.hour ?? 10;
+    const night = this.life?.night ?? 0;
+    const dusk = Math.max(0, 1 - Math.abs(night - 0.5) * 2) * (night > 0 && night < 1 ? 1 : 0);
+    const theta = (Math.PI * (hour - 6)) / 12; // 0 al amanecer, PI al anochecer
+    const elev = Math.max(0.12, Math.sin(theta));
+    this.sun.position.set(-Math.cos(theta) * 90, 25 + elev * 85, 45);
+    const daylight = 1 - night;
+
+    // Cielo, niebla y luz según hora, contaminación, sequía y tormenta
     const sky = new THREE.Color('#bfe6f2')
       .lerp(new THREE.Color('#f1d9a8'), this.drought * 0.7)
       .lerp(new THREE.Color('#b9b3a6'), haze * 0.75)
-      .lerp(new THREE.Color('#4d5866'), this.storm * 0.85);
+      .lerp(new THREE.Color('#4d5866'), this.storm * 0.85)
+      .lerp(new THREE.Color('#f0a46f'), dusk * 0.75)
+      .lerp(new THREE.Color('#16264a'), night * 0.92);
     (this.scene.background as THREE.Color).copy(sky);
     this.fog.color.copy(sky);
     const fogAmt = Math.max(haze, this.storm * 0.8);
     this.fog.near = lerp(150, 95, fogAmt);
     this.fog.far = lerp(420, 230, fogAmt);
-    this.sun.intensity = lerp(2.6, 0.7, this.storm) * lerp(1, 0.7, haze);
-    this.sun.color.set('#fff1d6').lerp(new THREE.Color('#ffc27a'), this.drought * 0.6);
-    this.hemi.intensity = lerp(1.3, 0.9, this.storm);
+    this.sun.intensity = lerp(2.6, 0.7, this.storm) * lerp(1, 0.7, haze) * daylight;
+    this.sun.color.set('#fff1d6').lerp(new THREE.Color('#ffc27a'), this.drought * 0.6).lerp(new THREE.Color('#ff9a5a'), dusk * 0.7);
+    this.moon.intensity = night * 1.1;
+    this.hemi.intensity = lerp(lerp(1.3, 0.9, this.storm), 0.75, night);
+    this.hemi.color.set('#dff4ff').lerp(new THREE.Color('#4a5f8f'), night);
+    this.town.setNight(night, hour);
+    this.hotels.setNight(night);
+    this.lamps.setNight(night, this.camera.zoom);
 
     // Olas
     const pos = this.water.geometry.attributes.position as THREE.BufferAttribute;
@@ -227,7 +343,23 @@ export class IslandScene {
     pos.needsUpdate = true;
     this.water.geometry.computeVertexNormals();
     const wm = this.water.material as THREE.MeshPhysicalMaterial;
-    wm.color.set('#2fa7b8').lerp(new THREE.Color('#5f7d72'), haze * 0.6).lerp(new THREE.Color('#3b5560'), this.storm * 0.6);
+    wm.color.set('#2fa7b8').lerp(new THREE.Color('#5f7d72'), haze * 0.6).lerp(new THREE.Color('#3b5560'), this.storm * 0.6).lerp(new THREE.Color('#123544'), night * 0.75);
+
+    // Vida del pueblo
+    this.plaza.animate(time);
+    this.sawmill.setWork(Math.min(1, lf.tala / 6));
+    this.traffic.update(lf.cars, lf.simDt, night);
+    this.fishing.update(lf.fishers, hour, lf.simDt, time);
+    if (this.people && this.life) {
+      this.people.update(this.lifeHomes(), time);
+      if (this.followIndex >= 0) {
+        const p = this.life.people[this.followIndex];
+        const goal = new THREE.Vector3(p.pos.x, 0, p.pos.z);
+        const delta = goal.sub(this.controls.target).multiplyScalar(Math.min(1, dt * 3));
+        this.controls.target.add(delta);
+        this.camera.position.add(delta);
+      }
+    }
 
     this.hotels.animate(dt);
     this.desal.animate(dt);
@@ -243,6 +375,12 @@ export class IslandScene {
     t.x = Math.max(-HALF, Math.min(HALF, t.x));
     t.z = Math.max(-HALF, Math.min(HALF, t.z));
     this.renderer.render(this.scene, this.camera);
+  }
+
+  private homesCache: { x: number; z: number }[] | null = null;
+  private lifeHomes() {
+    if (!this.homesCache) this.homesCache = this.town.doors;
+    return this.homesCache;
   }
 
   start() {
