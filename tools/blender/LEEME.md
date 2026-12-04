@@ -11,10 +11,31 @@ ya están bien; la forma es sencilla a propósito para que el diseñador le dé 
 
 Requiere **Blender 4.2 o más nuevo** (probado con Blender 5.2).
 
-Desde Blender: pestaña **Scripting** > **Abrir** > este archivo > **Run Script** (▶).
-Los archivos quedan en la carpeta `isla01_modelos` junto al script.
+### En Windows (recomendado): doble clic en `correr_en_windows.bat`
 
-Desde la terminal:
+1. Dejar `correr_en_windows.bat` y `crear_modelos_isla01.py` en la misma carpeta.
+2. Doble clic en `correr_en_windows.bat`. Busca Blender en `C:\Program Files\Blender Foundation`,
+   crea los modelos **sin abrir la ventana de Blender** y al final abre la carpeta `isla01_modelos`.
+3. Si Blender está instalado en otra ruta, abrir el `.bat` con el Bloc de notas y escribir la ruta
+   en la línea `set "BLENDER=..."`.
+
+Correr sin ventana evita un cierre de Blender que viene del controlador de video
+(en algunos equipos con tarjeta AMD Blender se cierra con el error `amdvlk64.dll`).
+
+### Desde la ventana de Blender
+
+1. **Archivo > Nuevo > General** (empezar con un archivo vacío).
+2. Pestaña **Scripting** > menú **Texto > Abrir** > elegir `crear_modelos_isla01.py`.
+   No copiar y pegar el código: si se corta, aparece un error de sintaxis.
+3. **Run Script** (▶). El avance se ve en **Ventana > Consola del sistema**.
+   Los archivos quedan en la carpeta `isla01_modelos` junto al script.
+
+Si Blender se cierra con una tarjeta AMD, otra salida es cambiar el motor gráfico:
+**Editar > Preferencias > Sistema > Backend > OpenGL**, reiniciar Blender y volver a intentarlo.
+
+Si una pieza falla, el script sigue con las demás y lo anota en `reporte.txt`.
+
+### Desde la terminal
 
 ```bash
 blender --background --python crear_modelos_isla01.py

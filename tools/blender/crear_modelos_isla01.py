@@ -88,7 +88,9 @@ def hex_a_rgb(h):
 def crear_paleta(carpeta):
     ruta = os.path.join(carpeta, "paleta.png")
     lado = CELDA * GRID
-    img = bpy.data.images.get("paleta") or bpy.data.images.new("paleta", lado, lado, alpha=False)
+    img = bpy.data.images.get("paleta")
+    if img is None or tuple(img.size) != (lado, lado):
+        img = bpy.data.images.new("paleta", lado, lado, alpha=False)
     px = [1.0] * (lado * lado * 4)
     for i, (nombre, hx) in enumerate(PALETA):
         col, fila = i % GRID, i // GRID
@@ -98,7 +100,7 @@ def crear_paleta(carpeta):
                 k = (y * lado + x) * 4
                 px[k:k + 4] = (r, g, b, 1.0)
         UV[nombre] = ((col + 0.5) / GRID, (fila + 0.5) / GRID)
-    img.pixels[:] = px
+    img.pixels.foreach_set(px)
     img.filepath_raw = ruta
     img.file_format = "PNG"
     img.save()
@@ -121,10 +123,19 @@ def _entrada(bsdf, *nombres):
     return None
 
 
+def _material_nuevo(nombre):
+    """Crea un material con nombre exacto sin borrar nada: si ya existe uno
+    (por ejemplo de una corrida anterior), se le cambia el nombre."""
+    viejo = bpy.data.materials.get(nombre)
+    if viejo is not None:
+        viejo.name = nombre + "_anterior"
+    return bpy.data.materials.new(nombre)
+
+
 def crear_materiales(img):
     mats = {}
 
-    m = bpy.data.materials.new("paleta")
+    m = _material_nuevo("paleta")
     b = _bsdf(m)
     tex = m.node_tree.nodes.new("ShaderNodeTexImage")
     tex.image = img
@@ -134,7 +145,7 @@ def crear_materiales(img):
     b.inputs["Metallic"].default_value = 0.0
     mats["paleta"] = m
 
-    m = bpy.data.materials.new("emisivo")
+    m = _material_nuevo("emisivo")
     b = _bsdf(m)
     b.inputs["Base Color"].default_value = (*hex_a_rgb("fff4c9"), 1)
     e = _entrada(b, "Emission Color", "Emission")
@@ -145,13 +156,13 @@ def crear_materiales(img):
         s.default_value = 1.0
     mats["emisivo"] = m
 
-    m = bpy.data.materials.new("agua")
+    m = _material_nuevo("agua")
     b = _bsdf(m)
     b.inputs["Base Color"].default_value = (*hex_a_rgb("58c7c2"), 1)
     b.inputs["Roughness"].default_value = 0.1
     mats["agua"] = m
 
-    m = bpy.data.materials.new("vidrio")
+    m = _material_nuevo("vidrio")
     b = _bsdf(m)
     b.inputs["Base Color"].default_value = (*hex_a_rgb("dff3f5"), 1)
     b.inputs["Roughness"].default_value = 0.05
@@ -564,11 +575,19 @@ PIEZAS = [
 # Escena, exportación y reporte
 # ---------------------------------------------------------------------------
 
+def log(texto):
+    """Avance en la consola (Ventana > Consola del sistema en Windows).
+    Solo ASCII para que la consola de Windows no falle con tildes."""
+    print("[futuria] " + texto.encode("ascii", "replace").decode("ascii"), flush=True)
+
+
 def limpiar_escena():
+    """Quita los objetos y mallas de la escena de trabajo (no toca textos ni materiales)."""
     for ob in list(bpy.data.objects):
         bpy.data.objects.remove(ob, do_unlink=True)
     for me in list(bpy.data.meshes):
-        bpy.data.meshes.remove(me)
+        if me.users == 0:
+            bpy.data.meshes.remove(me)
 
 
 def triangulos(raiz):
@@ -592,56 +611,93 @@ def exportar(ruta_glb):
                                   export_yup=True, export_extras=True)
 
 
+def guardar_blend(ruta):
+    """Guarda una copia .blend de la pieza sin cambiar el archivo abierto."""
+    try:
+        bpy.ops.wm.save_as_mainfile(filepath=ruta, copy=True)
+    except Exception:
+        # Respaldo: escribe solo los datos de la escena (no toca la interfaz).
+        bpy.data.libraries.write(ruta, {bpy.context.scene}, fake_user=True)
+
+
+def _carpeta_del_script():
+    """Dónde está este .py, también cuando se abre desde el editor de texto."""
+    for t in bpy.data.texts:
+        if t.filepath and t.name.startswith("crear_modelos_isla01"):
+            return os.path.dirname(bpy.path.abspath(t.filepath))
+    try:
+        ruta = os.path.abspath(__file__)
+        if os.path.isfile(ruta):
+            return os.path.dirname(ruta)
+    except NameError:
+        pass
+    return None
+
+
 def carpeta_salida():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     if "--salida" in argv:
         return os.path.abspath(argv[argv.index("--salida") + 1])
-    base = os.path.dirname(bpy.data.filepath) if bpy.data.filepath else None
-    if not base:
-        try:
-            base = os.path.dirname(os.path.abspath(__file__))
-        except NameError:
-            base = None
+    base = _carpeta_del_script()
+    if not base and bpy.data.filepath:
+        base = os.path.dirname(bpy.data.filepath)
     if not base or not os.access(base, os.W_OK):
         base = os.path.expanduser("~")
     return os.path.join(base, "isla01_modelos")
 
 
 def main():
+    import traceback
+
+    log(f"Blender {bpy.app.version_string} | modo {'sin ventana' if bpy.app.background else 'con ventana'}")
+    if not bpy.app.background:
+        log("Consejo: si Blender se cierra solo, use correr_en_windows.bat (modo sin ventana).")
     salida = carpeta_salida()
     for sub in ("glb", "blend"):
         os.makedirs(os.path.join(salida, sub), exist_ok=True)
+    log(f"Carpeta de salida: {salida}")
 
     limpiar_escena()
-    for m in list(bpy.data.materials):
-        bpy.data.materials.remove(m)
     img = crear_paleta(salida)
     mats = crear_materiales(img)
+    log("Paleta y materiales listos")
     col = bpy.context.scene.collection
 
     lineas = ["FUTURIA · Isla 01 · Modelos base de prioridad 1", "",
               f"{'pieza':<16}{'triángulos':>12}{'máximo':>10}  estados", "-" * 64]
-    for nombre, construir, maximo in PIEZAS:
-        limpiar_escena()
-        p = Pieza(nombre, mats)
-        construir(p)
-        for ob in p.extra:
-            col.objects.link(ob)
-        raiz = p.construir(col)
-        tri = triangulos(raiz)
-        estados = ", ".join(p.orden) or "(uno solo)"
-        ok = "ok" if tri <= maximo else "SE PASA"
-        lineas.append(f"{nombre:<16}{tri:>12}{maximo:>10}  {estados}  [{ok}]")
+    fallas = []
+    for n, (nombre, construir, maximo) in enumerate(PIEZAS, start=1):
+        log(f"({n}/{len(PIEZAS)}) {nombre}: construyendo...")
+        try:
+            limpiar_escena()
+            p = Pieza(nombre, mats)
+            construir(p)
+            for ob in p.extra:
+                col.objects.link(ob)
+            raiz = p.construir(col)
+            tri = triangulos(raiz)
+            estados = ", ".join(p.orden) or "(uno solo)"
+            ok = "ok" if tri <= maximo else "SE PASA"
 
-        exportar(os.path.join(salida, "glb", f"{nombre}.glb"))
-        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(salida, "blend", f"{nombre}.blend"),
-                                    copy=True)
-        print(f"[futuria] {nombre}: {tri} triángulos ({ok})")
+            log(f"({n}/{len(PIEZAS)}) {nombre}: exportando .glb")
+            exportar(os.path.join(salida, "glb", f"{nombre}.glb"))
+            log(f"({n}/{len(PIEZAS)}) {nombre}: guardando .blend")
+            guardar_blend(os.path.join(salida, "blend", f"{nombre}.blend"))
+
+            lineas.append(f"{nombre:<16}{tri:>12}{maximo:>10}  {estados}  [{ok}]")
+            log(f"({n}/{len(PIEZAS)}) {nombre}: listo, {tri} triangulos ({ok})")
+        except Exception as e:  # una pieza que falla no detiene las demás
+            fallas.append(nombre)
+            lineas.append(f"{nombre:<16}{'ERROR':>12}{maximo:>10}  {e}")
+            log(f"({n}/{len(PIEZAS)}) {nombre}: ERROR {e}")
+            traceback.print_exc()
 
     lineas += ["", f"Archivos en: {salida}"]
+    if fallas:
+        lineas.append("Piezas con error: " + ", ".join(fallas))
     with open(os.path.join(salida, "reporte.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(lineas) + "\n")
-    print("\n".join(lineas))
+    log(f"Terminado: {len(PIEZAS) - len(fallas)} de {len(PIEZAS)} piezas. Reporte en reporte.txt")
 
 
 if __name__ == "__main__":
