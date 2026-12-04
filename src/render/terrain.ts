@@ -171,3 +171,21 @@ export class Terrain {
     col.needsUpdate = true;
   }
 }
+
+/**
+ * Lugar del tanque de agua de la isla: terreno plano entre el lago y el
+ * pueblo, a la vista de la cámara. Es la pieza que explica la lección.
+ */
+export const TANK = (() => {
+  const dir = new THREE.Vector2(TOWN.x - LAKE.x, TOWN.y - LAKE.y).normalize();
+  for (let d = LAKE_R * 1.6; d < LAKE_R * 3.2; d += 0.5) {
+    const x = LAKE.x + dir.x * d;
+    const z = LAKE.y + dir.y * d;
+    if (!isTown(x, z, 5) && slopeAt(x, z) < 0.8 && heightAt(x, z) > 1) return new THREE.Vector2(x, z);
+  }
+  return new THREE.Vector2(LAKE.x + 12, LAKE.y + 6);
+})();
+
+export function isTank(x: number, z: number, margin = 0): boolean {
+  return Math.hypot(x - TANK.x, z - TANK.y) < 4.5 + margin;
+}

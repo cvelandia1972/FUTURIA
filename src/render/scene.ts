@@ -6,7 +6,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Life, LifeMap } from '../sim/life';
 import type { VisualState } from '../sim/visuals';
 import { lerp } from './noise';
-import { Boats, DesalPlants, Farms, Forest, Hotels, Lake, Sky, Town, WindFarm } from './props';
+import { Boats, DesalPlants, Farms, Forest, Hotels, Lake, Sky, Town, WaterTank, WindFarm } from './props';
 import { HALF, SIZE, Terrain, heightAt } from './terrain';
 import { FishingBoats, Harbor, PeopleView, Plaza, Sawmill, StreetLamps, Traffic, buildLifeMap } from './town-life';
 
@@ -35,6 +35,7 @@ export class IslandScene {
   private wind = new WindFarm();
   private farms = new Farms();
   private lake = new Lake();
+  private tank = new WaterTank();
   private sky = new Sky();
   private plaza = new Plaza();
   private harbor = new Harbor();
@@ -140,6 +141,7 @@ export class IslandScene {
       this.desal.group,
       this.wind.group,
       this.farms.group,
+      this.tank.group,
       this.sky.group,
       this.plaza.group,
       this.harbor.group,
@@ -247,6 +249,11 @@ export class IslandScene {
     return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
   }
 
+  /** Punto de arriba del tanque de agua (para su etiqueta). */
+  get tankTop(): THREE.Vector3 {
+    return this.tank.top;
+  }
+
   groundAt(x: number, z: number) {
     return Math.max(0.15, heightAt(x, z));
   }
@@ -279,12 +286,13 @@ export class IslandScene {
     const c = this.cur;
     this.forest.update(c.arboles, c.sequedad);
     this.town.update(c.casas, c.abandono);
-    this.hotels.update(c.hoteles);
+    this.hotels.update(c.hoteles, c.sequedad);
     this.boats.update(c.barcos);
     this.desal.update(c.plantasAgua);
     this.wind.update(c.molinos);
     this.farms.update(c.sequedad);
     this.lake.update(c.nivelLago);
+    this.tank.update(c.nivelLago);
     this.terrain.paint(c.sequedad, c.nivelLago);
   }
 
@@ -330,6 +338,7 @@ export class IslandScene {
     this.hemi.color.set('#dff4ff').lerp(new THREE.Color('#4a5f8f'), night);
     this.town.setNight(night, hour);
     this.hotels.setNight(night);
+    this.desal.setNight(night);
     this.lamps.setNight(night, this.camera.zoom);
 
     // Olas

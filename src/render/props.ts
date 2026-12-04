@@ -1,6 +1,8 @@
 // Piezas del escenario que reaccionan a la simulación. Cada clase recibe
 // valores de 0 a 1 (canales del estado visual) y decide qué mostrar.
-// Las geometrías son provisionales: el kit final lo hará el modelador.
+// Las piezas que enseñan el agua (árboles, casas, hotel, planta, campos y
+// tanque) son los modelos glTF del equipo de arte (src/render/models.ts);
+// el resto sigue siendo geometría provisional hecha por código.
 
 import * as THREE from 'three';
 import { fbm, lerp, rng } from './noise';
@@ -18,8 +20,11 @@ import {
   isFarm,
   isLake,
   isTown,
+  TANK,
   slopeAt,
+  isTank,
 } from './terrain';
+import { Kit, cloneModel, findMaterial, setModelState } from './models';
 
 const dummy = new THREE.Object3D();
 const WIN_DAY = new THREE.Color('#24394a');
@@ -42,6 +47,9 @@ export function shadowed<T extends THREE.Object3D>(o: T): T {
 }
 
 /* ------------------------------------------------------------------ Bosque */
+// Modelos: arbol_bosque_a (frondoso), arbol_bosque_b (pino) y tocon.
+// Lo que enseña: cuántos árboles quedan (entrada de lluvia al tanque),
+// cuántos se secan cuando falta agua y dónde se taló (tocones).
 
 interface TreeSpot {
   x: number;
@@ -49,19 +57,18 @@ interface TreeSpot {
   y: number;
   s: number;
   rot: number;
-  kind: 0 | 1 | 2;
-  color: THREE.Color;
+  kind: 0 | 1;
+  /** 0..1: los árboles con hash bajo son los primeros en secarse. */
+  h: number;
 }
 
 export class Forest {
   group = new THREE.Group();
   private spots: TreeSpot[] = [];
-  private foliage: THREE.InstancedMesh[] = [];
-  private trunks: THREE.InstancedMesh;
-  private stumps: THREE.InstancedMesh;
-  private foliageMats: THREE.MeshStandardMaterial[] = [];
+  private kits: Kit[];
+  private stumps: Kit;
   private maxSeen = 0;
-  private shown = -1;
+  private key = -1;
 
   constructor() {
     const r = rng(42);
@@ -73,126 +80,75 @@ export class Forest {
         const pz = z + (r() - 0.5) * 1.3;
         const y = heightAt(px, pz);
         if (y < 1.6 || y > 15) continue;
-        if (isTown(px, pz, 2) || isLake(px, pz, 1) || isFarm(px, pz, 2)) continue;
+        if (isTown(px, pz, 2) || isLake(px, pz, 1) || isFarm(px, pz, 2) || isTank(px, pz, 1)) continue;
         if (slopeAt(px, pz) > 1.6) continue;
         const dens = fbm(px * 0.06, pz * 0.06, 3, 5);
         if (dens < 0.36 && r() > 0.15) continue;
-        const kind = (y > 8 ? (r() < 0.75 ? 0 : 1) : r() < 0.2 ? 2 : r() < 0.55 ? 1 : 0) as 0 | 1 | 2;
-        const greens = ['#2f7d3a', '#3b8f3f', '#4f9e3a', '#2b6e3f', '#5aa845'];
-        const color = new THREE.Color(kind === 2 ? '#5aa845' : greens[Math.floor(r() * 4)]).offsetHSL((r() - 0.5) * 0.04, 0, (r() - 0.5) * 0.08);
-        this.spots.push({ x: px, z: pz, y, s: 0.75 + r() * 0.6, rot: r() * Math.PI * 2, kind, color });
+        const kind = (y > 8 ? (r() < 0.75 ? 0 : 1) : r() < 0.45 ? 0 : 1) as 0 | 1;
+        this.spots.push({ x: px, z: pz, y, s: 0.85 + r() * 0.55, rot: r() * Math.PI * 2, kind, h: r() });
       }
     }
     const dist = (s: TreeSpot) => Math.hypot(s.x - TOWN.x, s.z - TOWN.y) + fbm(s.x * 0.15, s.z * 0.15, 2, 9) * 18;
     this.spots.sort((a, b) => dist(b) - dist(a)); // lejanos primero: se conservan más
 
     const n = this.spots.length;
-    // 0 pino, 1 árbol redondo, 2 palma
-    const pine = new THREE.ConeGeometry(1.0, 2.8, 7);
-    pine.translate(0, 2.2, 0);
-    const round = new THREE.IcosahedronGeometry(1.15, 0);
-    round.translate(0, 1.9, 0);
-    const palm = new THREE.ConeGeometry(1.4, 0.6, 6);
-    palm.translate(0, 2.9, 0);
-    [pine, round, palm].forEach((g) => {
-      const mat = std('#ffffff', { flatShading: true, roughness: 0.9 });
-      this.foliageMats.push(mat);
-      const im = new THREE.InstancedMesh(g, mat, n);
-      im.castShadow = true;
-      im.receiveShadow = true;
-      im.count = 0;
-      this.foliage.push(im);
-      this.group.add(im);
-      im.setColorAt(0, tmpColor.set('#ffffff'));
-    });
-    const trunk = new THREE.CylinderGeometry(0.16, 0.24, 1.6, 5);
-    trunk.translate(0, 0.8, 0);
-    this.trunks = new THREE.InstancedMesh(trunk, std('#6b4a2f'), n);
-    this.trunks.castShadow = true;
-    this.group.add(this.trunks);
-    const stump = new THREE.CylinderGeometry(0.22, 0.28, 0.35, 5);
-    stump.translate(0, 0.17, 0);
-    this.stumps = new THREE.InstancedMesh(stump, std('#8a6a45'), n);
-    this.stumps.count = 0;
-    this.group.add(this.stumps);
+    this.kits = [new Kit('arbol_bosque_b', n), new Kit('arbol_bosque_a', n)];
+    this.stumps = new Kit('tocon', n);
+    for (const k of [...this.kits, this.stumps]) this.group.add(k.group);
   }
 
-  /** density 0..1 (bosque/bosque máximo); dry 0..1 */
+  /** density 0..1 (bosque/bosque máximo); dry 0..1 (fracción de árboles secos) */
   update(density: number, dry: number) {
     const n = this.spots.length;
     const show = Math.round(density * n);
     this.maxSeen = Math.max(this.maxSeen, show);
-    const t = new THREE.Color('#ffffff').lerp(new THREE.Color('#c8b070'), dry * 0.7);
-    for (const m of this.foliageMats) m.color.copy(t);
-    if (show === this.shown) return;
-    this.shown = show;
-    const counts = [0, 0, 0];
-    let trunks = 0;
-    let stumps = 0;
-    for (let i = 0; i < n; i++) {
+    const dryShare = Math.min(1, Math.max(0, dry * 1.1 - 0.05));
+    const key = show * 100 + Math.round(dryShare * 40);
+    if (key === this.key) return;
+    this.key = key;
+    for (const k of [...this.kits, this.stumps]) k.reset();
+    for (let i = 0; i < Math.max(show, this.maxSeen); i++) {
       const s = this.spots[i];
-      if (i < show) {
-        const im = this.foliage[s.kind];
-        dummy.position.set(s.x, s.y - 0.1, s.z);
-        dummy.rotation.set(0, s.rot, 0);
-        dummy.scale.setScalar(s.s);
-        dummy.updateMatrix();
-        im.setMatrixAt(counts[s.kind], dummy.matrix);
-        im.setColorAt(counts[s.kind], s.color);
-        counts[s.kind]++;
-        if (s.kind === 2) dummy.scale.set(s.s * 0.8, s.s * 1.8, s.s * 0.8);
-        dummy.updateMatrix();
-        this.trunks.setMatrixAt(trunks++, dummy.matrix);
-      } else if (i < this.maxSeen) {
-        dummy.position.set(s.x, s.y - 0.05, s.z);
-        dummy.rotation.set(0, s.rot, 0);
-        dummy.scale.setScalar(s.s);
-        dummy.updateMatrix();
-        this.stumps.setMatrixAt(stumps++, dummy.matrix);
-      }
+      dummy.position.set(s.x, s.y - 0.08, s.z);
+      dummy.rotation.set(0, s.rot, 0);
+      dummy.scale.setScalar(s.s);
+      dummy.updateMatrix();
+      if (i < show) this.kits[s.kind].add(s.h < dryShare ? 'seco' : 'sano', dummy.matrix);
+      else this.stumps.add('', dummy.matrix);
     }
-    this.foliage.forEach((im, k) => {
-      im.count = counts[k];
-      im.instanceMatrix.needsUpdate = true;
-      if (im.instanceColor) im.instanceColor.needsUpdate = true;
-    });
-    this.trunks.count = trunks;
-    this.trunks.instanceMatrix.needsUpdate = true;
-    this.stumps.count = stumps;
-    this.stumps.instanceMatrix.needsUpdate = true;
+    for (const k of [...this.kits, this.stumps]) k.commit();
   }
 }
 
 /* ------------------------------------------------------------------ Pueblo */
+// Modelos: casa_a (pequeña) y casa_b (dos pisos), con estados habitada y
+// abandonada. Lo que enseña: cuánta gente consume agua y qué pasa cuando
+// la isla pierde habitantes o empleo.
 
 interface Lot {
   x: number;
   z: number;
   y: number;
-  w: number;
-  d: number;
-  h: number;
+  scale: number;
   rot: number;
-  body: THREE.Color;
-  roof: THREE.Color;
+  tall: boolean;
   hash: number;
   lit: number;
+  /** Índice de sus ventanas en el estado habitada (-1 si no se ve o está abandonada). */
+  win: number;
 }
 
 export class Town {
   group = new THREE.Group();
   private lots: Lot[] = [];
-  private bodies: THREE.InstancedMesh;
-  private roofs: THREE.InstancedMesh;
-  private windows: THREE.InstancedMesh;
+  private small: Kit;
+  private tall: Kit;
   private shown = -1;
   private abandonKey = -1;
 
   constructor() {
     const r = rng(7);
     const step = 4.4;
-    const bodyCols = ['#f4e9d8', '#f7d6b0', '#bfe3e0', '#f2c6c2', '#fff4c9', '#d7e8c4', '#e9dff2'];
-    const roofCols = ['#c4613f', '#b5523a', '#3f7fa8', '#d1813e', '#9a4a3a'];
     for (let gx = -6; gx <= 6; gx++) {
       for (let gz = -6; gz <= 6; gz++) {
         for (let k = 0; k < 2; k++) {
@@ -201,51 +157,32 @@ export class Town {
           const y = heightAt(x, z);
           if (!isTown(x, z, 1) || y < 0.6) continue;
           if (Math.hypot(x - TOWN.x, z - TOWN.y) < PLAZA_R + 1.6) continue; // plaza
-          const tall = Math.hypot(x - TOWN.x, z - TOWN.y) < 7 ? 1.6 : 1;
+          const near = Math.hypot(x - TOWN.x, z - TOWN.y) < 9;
+          const tall = near ? r() < 0.8 : r() < 0.3;
           this.lots.push({
             x,
             z,
             y,
-            w: 1.5 + r() * 0.3,
-            d: 2.6 + r() * 0.6,
-            h: (1.2 + r() * 1.3) * tall,
-            rot: (r() < 0.5 ? 0 : Math.PI / 2) * 0 + (r() - 0.5) * 0.06,
-            body: new THREE.Color(bodyCols[Math.floor(r() * bodyCols.length)]),
-            roof: new THREE.Color(roofCols[Math.floor(r() * roofCols.length)]),
+            scale: (tall ? 0.68 : 0.76) + r() * 0.1,
+            rot: (r() < 0.12 ? Math.PI : 0) + (r() - 0.5) * 0.06,
+            tall,
             hash: r(),
             lit: r(),
+            win: -1,
           });
         }
       }
     }
     this.lots.sort((a, b) => Math.hypot(a.x - TOWN.x, a.z - TOWN.y) - Math.hypot(b.x - TOWN.x, b.z - TOWN.y));
     const n = this.lots.length;
-    const box = new THREE.BoxGeometry(1, 1, 1);
-    box.translate(0, 0.5, 0);
-    const roof = new THREE.CylinderGeometry(0, 0.75, 0.7, 4, 1);
-    roof.rotateY(Math.PI / 4);
-    roof.scale(1.38, 1, 1.38);
-    roof.translate(0, 0.35, 0);
-    const win = new THREE.BoxGeometry(1.03, 0.32, 1.03);
-    this.bodies = new THREE.InstancedMesh(box, std('#ffffff', { roughness: 0.85 }), n);
-    this.roofs = new THREE.InstancedMesh(roof, std('#ffffff', { flatShading: true }), n);
-    this.windows = new THREE.InstancedMesh(win, new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), n);
-    for (const m of [this.bodies, this.roofs, this.windows]) {
-      m.castShadow = true;
-      m.receiveShadow = true;
-      m.count = 0;
-      this.group.add(m);
-    }
-    this.lots.forEach((l, i) => {
-      this.bodies.setColorAt(i, l.body);
-      this.roofs.setColorAt(i, l.roof);
-      this.windows.setColorAt(i, WIN_DAY);
-    });
+    this.small = new Kit('casa_a', n, { windowsByInstance: true });
+    this.tall = new Kit('casa_b', n, { windowsByInstance: true });
+    this.group.add(this.small.group, this.tall.group);
   }
 
   /** Puertas de las casas, de la más cercana a la plaza a la más lejana. */
   get doors(): { x: number; z: number }[] {
-    return this.lots.map((l) => ({ x: l.x, z: l.z + l.d / 2 + 0.5 }));
+    return this.lots.map((l) => ({ x: l.x, z: l.z + 1.4 }));
   }
 
   private nightKey = -1;
@@ -256,14 +193,14 @@ export class Town {
     const key = Math.round(night * 20) * 100 + Math.round(late * 10) * 10 + Math.round(this.abandonNow * 9);
     if (key === this.nightKey) return;
     this.nightKey = key;
-    for (let i = 0; i < this.lots.length; i++) {
-      const l = this.lots[i];
-      const abandoned = l.hash < this.abandonNow * 0.45;
-      const on = !abandoned && l.lit > late && l.lit > 0.08;
+    for (const l of this.lots) {
+      if (l.win < 0) continue;
+      const on = l.lit > late && l.lit > 0.08;
       tmpColor.copy(WIN_DAY).lerp(on ? WIN_LIT : WIN_DARK, night);
-      this.windows.setColorAt(i, tmpColor);
+      (l.tall ? this.tall : this.small).setWindowColor('habitada', l.win, tmpColor);
     }
-    if (this.windows.instanceColor) this.windows.instanceColor.needsUpdate = true;
+    this.small.commitWindows();
+    this.tall.commitWindows();
   }
 
   get capacity() {
@@ -279,42 +216,37 @@ export class Town {
     this.abandonKey = ak;
     this.abandonNow = abandon;
     this.nightKey = -1;
-    const gray = new THREE.Color('#8f8b84');
-    const grayRoof = new THREE.Color('#5d5955');
-    for (let i = 0; i < show; i++) {
-      const l = this.lots[i];
+    this.small.reset();
+    this.tall.reset();
+    this.lots.forEach((l, i) => {
+      l.win = -1;
+      if (i >= show) return;
       const abandoned = l.hash < abandon * 0.45;
-      dummy.position.set(l.x, l.y - 0.2, l.z);
+      dummy.position.set(l.x, l.y - 0.12, l.z);
       dummy.rotation.set(0, l.rot, 0);
-      dummy.scale.set(l.w, l.h + 0.2, l.d);
+      dummy.scale.setScalar(l.scale);
       dummy.updateMatrix();
-      this.bodies.setMatrixAt(i, dummy.matrix);
-      this.bodies.setColorAt(i, abandoned ? gray : l.body);
-      dummy.position.set(l.x, l.y + l.h, l.z);
-      dummy.scale.set(l.w, abandoned ? 0.25 : 1, l.d);
-      dummy.updateMatrix();
-      this.roofs.setMatrixAt(i, dummy.matrix);
-      this.roofs.setColorAt(i, abandoned ? grayRoof : l.roof);
-      dummy.position.set(l.x, l.y + l.h * 0.55, l.z);
-      dummy.scale.set(l.w, l.h > 1.8 ? 1.4 : 1, l.d);
-      dummy.updateMatrix();
-      this.windows.setMatrixAt(i, dummy.matrix);
-    }
-    for (const m of [this.bodies, this.roofs, this.windows]) {
-      m.count = show;
-      m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    }
+      const idx = (l.tall ? this.tall : this.small).add(abandoned ? 'abandonada' : 'habitada', dummy.matrix);
+      if (!abandoned) l.win = idx;
+    });
+    this.small.commit();
+    this.tall.commit();
   }
 }
 
 /* ------------------------------------------------------------------ Hoteles de playa */
+// Modelo: hotel, con estados obra, abierto y sin_agua. Lo que enseña: los
+// turistas son una salida grande del tanque; si falta agua, la piscina se vacía.
 
 export class Hotels {
   group = new THREE.Group();
   items: THREE.Object3D[] = [];
-  private glass: THREE.MeshStandardMaterial | null = null;
+  private models: THREE.Object3D[] = [];
   private targets: number[] = [];
+  private age: number[] = [];
+  private dry = 0;
+  private first = true;
+  private lights: THREE.MeshStandardMaterial | null = null;
 
   constructor() {
     // Busca puntos de playa recorriendo la costa sur y este
@@ -337,59 +269,49 @@ export class Hotels {
     const chosen: typeof spots = [];
     for (const s of spots) if (chosen.every((c) => Math.hypot(c.x - s.x, c.z - s.z) > 6)) chosen.push(s);
     const r = rng(3);
-    const glass = std('#3d7ea6', { roughness: 0.2, metalness: 0.3 });
-    this.glass = glass;
-    chosen.slice(0, 14).forEach((s, i) => {
+    chosen.slice(0, 14).forEach((s) => {
       const g = new THREE.Group();
-      const floors = 3 + Math.floor(r() * 5);
-      const w = 3.2;
-      const d = 2.4;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(w, floors * 0.9, d), std(i % 2 ? '#fbf7ef' : '#f3efe6'));
-      body.position.y = (floors * 0.9) / 2;
-      g.add(body);
-      for (let f = 0; f < floors; f++) {
-        const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.06, 0.3, d + 0.06), glass);
-        band.position.y = 0.55 + f * 0.9;
-        g.add(band);
-      }
-      const top = new THREE.Mesh(new THREE.BoxGeometry(w * 0.6, 0.4, d * 0.6), std('#e7dfd0'));
-      top.position.y = floors * 0.9 + 0.2;
-      g.add(top);
-      // Piscina y sombrillas
-      const pool = new THREE.Mesh(new THREE.BoxGeometry(2, 0.12, 1.2), std('#58d1e0', { roughness: 0.1 }));
-      pool.position.set(0, 0.06, d / 2 + 1.1);
-      g.add(pool);
-      for (let k = 0; k < 2; k++) {
-        const umb = new THREE.Mesh(new THREE.ConeGeometry(0.55, 0.3, 8), std(k ? '#f05d5e' : '#f9c74f'));
-        umb.position.set(-1.6 + k * 3.2, 1.1, d / 2 + 1.1);
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1, 4), std('#ffffff'));
-        pole.position.set(-1.6 + k * 3.2, 0.5, d / 2 + 1.1);
-        g.add(umb, pole);
-      }
+      const m = cloneModel('hotel');
+      m.scale.set(1, 0.85 + r() * 0.55, 1);
+      setModelState(m, 'abierto');
+      g.add(m);
+      this.lights ??= findMaterial(m, 'emisivo');
+      // El frente del modelo (+Z, la piscina) mira al mar.
       g.position.set(s.x, s.y - 0.1, s.z);
       g.lookAt(0, s.y, 0);
       g.rotateY(Math.PI);
       g.scale.setScalar(0.001);
-      shadowed(g);
+      g.visible = false;
       this.items.push(g);
+      this.models.push(m);
       this.targets.push(0);
+      this.age.push(0);
       this.group.add(g);
     });
   }
 
   setNight(night: number) {
-    if (!this.glass) return;
-    this.glass.emissive.set('#ffcf7a');
-    this.glass.emissiveIntensity = night * 1.1;
+    if (!this.lights) return;
+    this.lights.emissiveIntensity = 0.15 + night * 1.6;
   }
 
-  update(level: number) {
+  /** level 0..1 (turistas); dry 0..1 (falta de agua) */
+  update(level: number, dry = 0) {
     const show = Math.round(level * this.items.length * 1.2);
-    this.items.forEach((_, i) => (this.targets[i] = i < show ? 1 : 0));
+    this.dry = dry;
+    this.items.forEach((_, i) => {
+      this.targets[i] = i < show ? 1 : 0;
+      if (this.first && i < show) this.age[i] = 99; // al iniciar, los que ya existen están abiertos
+    });
+    this.first = false;
   }
 
   animate(dt: number) {
     this.items.forEach((g, i) => {
+      const on = this.targets[i] > 0;
+      this.age[i] = on ? this.age[i] + dt : 0;
+      // Primero se ve en obra, luego abierto (o sin agua si el tanque no alcanza).
+      setModelState(this.models[i], this.age[i] < 2.5 ? 'obra' : this.dry > 0.45 ? 'sin_agua' : 'abierto');
       const s = lerp(g.scale.x, this.targets[i] || 0.001, Math.min(1, dt * 3));
       g.scale.setScalar(Math.max(0.001, s));
       g.visible = s > 0.01;
@@ -451,11 +373,16 @@ export class Boats {
 }
 
 /* ------------------------------------------------------------------ Plantas desalinizadoras */
+// Modelo: planta_desal, con estados obra y operando. Lo que enseña: una
+// entrada nueva al tanque que tarda en construirse (unos 3 años).
 
 export class DesalPlants {
   group = new THREE.Group();
   plants: THREE.Group[] = [];
+  private models: THREE.Object3D[] = [];
   private targets = [0, 0, 0];
+  private fill = [0, 0, 0];
+  private lights: THREE.MeshStandardMaterial | null = null;
 
   constructor() {
     const spots = [
@@ -470,31 +397,31 @@ export class DesalPlants {
       while (heightAt(x, z) < 1.2 && x < 0) x += 1;
       const y = heightAt(x, z);
       const g = new THREE.Group();
-      const pad = new THREE.Mesh(new THREE.BoxGeometry(7, 0.6, 5), std('#cfcac0'));
-      pad.position.y = 0.1;
-      g.add(pad);
-      const hall = new THREE.Mesh(new THREE.BoxGeometry(4, 1.6, 2.2), std('#e8eef2'));
-      hall.position.set(-0.8, 1.2, -0.8);
-      g.add(hall);
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(4.05, 0.3, 2.25), std('#2a9d8f'));
-      stripe.position.set(-0.8, 1.6, -0.8);
-      g.add(stripe);
-      for (let k = 0; k < 2; k++) {
-        const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 1.6, 14), std('#b7d3df', { metalness: 0.4, roughness: 0.35 }));
-        tank.position.set(1.8, 1.2, -1.2 + k * 2.1);
-        g.add(tank);
-      }
-            g.position.set(x + 2, y, z);
+      const m = cloneModel('planta_desal');
+      // La toma de agua de mar (atrás, -Z) mira al mar del oeste; el frente, al pueblo.
+      m.rotation.y = Math.PI / 2;
+      m.position.set(-2, 0, 0);
+      g.add(m);
+      this.lights ??= findMaterial(m, 'emisivo');
+      g.position.set(x + 2, y - 0.05, z);
       g.scale.setScalar(0.001);
-      shadowed(g);
+      g.visible = false;
       this.plants.push(g);
+      this.models.push(m);
       this.group.add(g);
     }
   }
 
+  setNight(night: number) {
+    if (this.lights) this.lights.emissiveIntensity = 0.15 + night * 1.4;
+  }
+
+  /** level 0..1: capacidad instalada. Cada planta cubre un tercio. */
   update(level: number) {
-    const n = level <= 0.02 ? 0 : Math.ceil(level * 3 - 0.15);
-    this.targets = this.plants.map((_, i) => (i < n ? 1 : 0));
+    this.fill = this.plants.map((_, i) => Math.min(1, Math.max(0, level * 3 - i)));
+    this.targets = this.fill.map((f) => (f > 0.04 ? 1 : 0));
+    // Mientras una planta no llega a la mitad de su capacidad, se ve en obra.
+    this.models.forEach((m, i) => setModelState(m, this.fill[i] < 0.5 ? 'obra' : 'operando'));
   }
 
   animate(dt: number) {
@@ -522,7 +449,7 @@ export class WindFarm {
       const x = (r() - 0.5) * 80;
       const z = (r() - 0.5) * 80;
       const y = heightAt(x, z);
-      if (y > 6 && y < 13 && slopeAt(x, z) < 0.9 && !isLake(x, z, 4) && cands.every(([cx, cz]) => Math.hypot(cx - x, cz - z) > 8)) cands.push([x, z]);
+      if (y > 6 && y < 13 && slopeAt(x, z) < 0.9 && !isLake(x, z, 4) && !isTank(x, z, 3) && cands.every(([cx, cz]) => Math.hypot(cx - x, cz - z) > 8)) cands.push([x, z]);
     }
     const white = std('#f4f4f4', { roughness: 0.5 });
     for (const [x, z] of cands) {
@@ -589,42 +516,80 @@ export class WindFarm {
 }
 
 /* ------------------------------------------------------------------ Campos de cultivo */
+// Modelo: campo_cultivo, con estados verde, seco y abandonado. Lo que enseña:
+// los campos son una salida fija del tanque y sufren primero cuando falta agua.
 
 export class Farms {
   group = new THREE.Group();
-  private mats: THREE.MeshStandardMaterial[] = [];
-  private base: THREE.Color[] = [];
+  private fields: { m: THREE.Object3D; h: number }[] = [];
 
   constructor() {
-    const cols = ['#8fc24b', '#b8d15a', '#6fa83f', '#d6c25a', '#9ccf5f', '#78b24a'];
+    const r = rng(23);
     let k = 0;
     for (let i = -2; i <= 1; i++) {
       for (let j = -2; j <= 1; j++) {
         const x = FARM.x + i * 4.2 + 2.1;
         const z = FARM.y + j * 4.2 + 2.1;
         if (Math.hypot(x - FARM.x, z - FARM.y) > 8.5) continue;
-        const color = new THREE.Color(cols[k % cols.length]);
-        const mat = std(cols[k % cols.length], { roughness: 1 });
-        this.mats.push(mat);
-        this.base.push(color);
-        const field = new THREE.Group();
-        for (let row = 0; row < 6; row++) {
-          const strip = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.25, 0.42), mat);
-          strip.position.set(0, 0, -1.6 + row * 0.65);
-          field.add(strip);
-        }
-        field.position.set(x, heightAt(x, z) + 0.05, z);
-        field.rotation.y = (k % 2) * (Math.PI / 2);
-        shadowed(field);
-        this.group.add(field);
+        const m = cloneModel('campo_cultivo');
+        m.position.set(x, heightAt(x, z) - 0.02, z);
+        m.rotation.y = (k % 2) * (Math.PI / 2);
+        setModelState(m, 'verde');
+        this.group.add(m);
+        this.fields.push({ m, h: r() });
         k++;
       }
     }
   }
 
+  /** dry 0..1: falta de agua. Primero se secan algunos campos; con mucha falta, se abandonan. */
   update(dry: number) {
-    const brown = new THREE.Color('#b99a5b');
-    this.mats.forEach((m, i) => m.color.copy(this.base[i]).lerp(brown, Math.min(1, dry * 1.1)));
+    for (const f of this.fields) {
+      const state = dry < 0.15 + f.h * 0.35 ? 'verde' : dry < 0.6 + f.h * 0.3 ? 'seco' : 'abandonado';
+      setModelState(f.m, state);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ Tanque de agua de la isla */
+// Modelo: tanque_isla. Es la pieza central de la lección "El agua como un
+// tanque": el agua de adentro sube y baja con el acuífero de la simulación.
+
+export class WaterTank {
+  group = new THREE.Group();
+  private level: THREE.Object3D | null = null;
+  private maxHeight = 4.36;
+  private shown = -1;
+  /** Altura (en el mundo) de la parte de arriba del tanque, para su etiqueta. */
+  readonly top: THREE.Vector3;
+  static readonly SCALE = 1.5;
+
+  constructor() {
+    const m = cloneModel('tanque_isla');
+    const y = heightAt(TANK.x, TANK.y);
+    m.position.set(TANK.x, y - 0.1, TANK.y);
+    // El frente (la regla de nivel) mira hacia la cámara.
+    m.rotation.y = Math.PI / 4;
+    m.scale.setScalar(WaterTank.SCALE);
+    m.traverse((o) => {
+      if (o.name === 'nivel_agua') {
+        this.level = o;
+        const alt = Number(o.userData.altura_max);
+        if (alt > 0) this.maxHeight = alt;
+      }
+    });
+    this.group.add(m);
+    this.top = new THREE.Vector3(TANK.x, y + 6.4 * WaterTank.SCALE, TANK.y);
+  }
+
+  /** level 0..1: agua en el tanque (acuífero / capacidad). */
+  update(level: number) {
+    if (!this.level) return;
+    const v = Math.max(0.01, Math.min(1, level));
+    if (Math.abs(v - this.shown) < 0.002) return;
+    this.shown = v;
+    this.level.scale.y = this.maxHeight * v;
+    this.level.visible = level > 0.005;
   }
 }
 

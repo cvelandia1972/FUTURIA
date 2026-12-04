@@ -6,5 +6,9 @@ import { viteSingleFile } from 'vite-plugin-singlefile';
 export default defineConfig(({ mode }) => ({
   base: './',
   plugins: mode === 'single' ? [viteSingleFile()] : [],
-  build: { outDir: mode === 'single' ? 'dist-single' : 'dist' },
+  build: {
+    outDir: mode === 'single' ? 'dist-single' : 'dist',
+    // En la vista previa de un solo archivo, los modelos .glb van incrustados.
+    assetsInlineLimit: mode === 'single' ? 50_000_000 : 4096,
+  },
 }));

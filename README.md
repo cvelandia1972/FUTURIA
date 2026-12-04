@@ -14,6 +14,8 @@ Este repositorio contiene el **primer piloto visual jugable**: la Isla 01, un di
 - **Vida en la isla**: 72 habitantes con rutina diaria (duermen, trabajan, van a la playa o a la plaza), energía y ánimo, y pensamientos que dependen de lo que pasa en el mundo. Ocho personajes con nombre (pescadora, profesora, alcaldesa, guía, agricultor, leñador, ingeniera de agua y un estudiante): clic para ver su ficha y seguirlos con la cámara.
 - **Día y noche**: luces en ventanas, faroles y hoteles; carros en las calles y botes de pesca que salen de madrugada.
 - **Dilemas**: cada cierto tiempo un habitante pide una decisión y la respuesta cambia el mundo.
+- **El tanque de agua**: en la isla hay un tanque cuyo nivel sube y baja con el agua subterránea de la simulación (la lección "El agua como un tanque").
+- **Modelos 3D del equipo de arte**: árboles (sanos y secos), tocones, casas (habitadas y abandonadas), hotel (obra, abierto, sin agua), planta desalinizadora (obra, operando), campos (verde, seco, abandonado) y el tanque son archivos .glb en `src/assets/modelos`, creados con `tools/blender/crear_modelos_isla01.py`.
 - **Reto**: llegar a 2046 con agua para todos y bienestar alto.
 
 ## Cómo correrlo
