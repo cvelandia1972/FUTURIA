@@ -69,11 +69,28 @@ function prepareMaterial(m: THREE.Material) {
   }
 }
 
+/**
+ * Bytes del .glb. En la vista previa de un solo archivo los modelos van dentro
+ * del HTML como `data:` y el visor de artifacts no deja hacer fetch() de esas
+ * direcciones, así que se decodifican aquí mismo.
+ */
+async function bytes(url: string): Promise<ArrayBuffer> {
+  if (url.startsWith('data:')) {
+    const bin = atob(url.slice(url.indexOf(',') + 1));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out.buffer;
+  }
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`No se pudo cargar ${url}: ${res.status}`);
+  return res.arrayBuffer();
+}
+
 /** Carga todos los modelos. Se llama una vez antes de armar la escena. */
 export async function loadModels(): Promise<void> {
   const loader = new GLTFLoader();
   const load = async (url: string) => {
-    const root = (await loader.loadAsync(url)).scene;
+    const root = (await loader.parseAsync(await bytes(url), '')).scene;
     root.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
