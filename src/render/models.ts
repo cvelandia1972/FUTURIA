@@ -17,6 +17,12 @@ import hotel from '../assets/modelos/hotel.glb?url';
 import planta from '../assets/modelos/planta_desal.glb?url';
 import tanque from '../assets/modelos/tanque_isla.glb?url';
 import tocon from '../assets/modelos/tocon.glb?url';
+// Versiones ligeras (LOD1) de las piezas que se repiten cientos o miles de veces.
+import arbolA1 from '../assets/modelos/lod1/arbol_bosque_a.glb?url';
+import arbolB1 from '../assets/modelos/lod1/arbol_bosque_b.glb?url';
+import casaA1 from '../assets/modelos/lod1/casa_a.glb?url';
+import casaB1 from '../assets/modelos/lod1/casa_b.glb?url';
+import tocon1 from '../assets/modelos/lod1/tocon.glb?url';
 
 const URLS = {
   arbol_bosque_a: arbolA,
@@ -32,7 +38,16 @@ const URLS = {
 
 export type ModelName = keyof typeof URLS;
 
+const URLS_LOD1: Partial<Record<ModelName, string>> = {
+  arbol_bosque_a: arbolA1,
+  arbol_bosque_b: arbolB1,
+  casa_a: casaA1,
+  casa_b: casaB1,
+  tocon: tocon1,
+};
+
 const cache = new Map<ModelName, THREE.Object3D>();
+const cacheLod1 = new Map<ModelName, THREE.Object3D>();
 
 function prepareMaterial(m: THREE.Material) {
   const std = m as THREE.MeshStandardMaterial;
@@ -57,21 +72,22 @@ function prepareMaterial(m: THREE.Material) {
 /** Carga todos los modelos. Se llama una vez antes de armar la escena. */
 export async function loadModels(): Promise<void> {
   const loader = new GLTFLoader();
-  await Promise.all(
-    (Object.keys(URLS) as ModelName[]).map(async (name) => {
-      const gltf = await loader.loadAsync(URLS[name]);
-      const root = gltf.scene;
-      root.traverse((o) => {
-        const mesh = o as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) prepareMaterial(m);
-      });
-      root.updateMatrixWorld(true);
-      cache.set(name, root);
-    }),
-  );
+  const load = async (url: string) => {
+    const root = (await loader.loadAsync(url)).scene;
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) prepareMaterial(m);
+    });
+    root.updateMatrixWorld(true);
+    return root;
+  };
+  await Promise.all([
+    ...(Object.keys(URLS) as ModelName[]).map(async (name) => cache.set(name, await load(URLS[name]))),
+    ...(Object.keys(URLS_LOD1) as ModelName[]).map(async (name) => cacheLod1.set(name, await load(URLS_LOD1[name]!))),
+  ]);
 }
 
 function source(name: ModelName): THREE.Object3D {
@@ -117,7 +133,7 @@ function stateOf(o: THREE.Object3D): string | null {
  * Con `windowsByInstance`, el material `emisivo` se cambia por uno de color
  * por copia, para encender o apagar las ventanas de cada casa por separado.
  */
-export class Kit {
+class KitPart {
   group = new THREE.Group();
   private base: THREE.InstancedMesh[] = [];
   private byState = new Map<string, THREE.InstancedMesh[]>();
@@ -125,8 +141,8 @@ export class Kit {
   private n = 0;
   private counts = new Map<string, number>();
 
-  constructor(name: ModelName, capacity: number, opts: { windowsByInstance?: boolean } = {}) {
-    source(name).traverse((o) => {
+  constructor(root: THREE.Object3D, capacity: number, opts: { windowsByInstance?: boolean } = {}) {
+    root.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
       const st = stateOf(mesh);
@@ -185,6 +201,55 @@ export class Kit {
       }
     }
     this.commitWindows();
+  }
+}
+
+/**
+ * Muchas copias de un mismo modelo, con dos niveles de detalle: el detallado
+ * (LOD0) y el ligero (LOD1), si existe. Las dos versiones reciben las mismas
+ * copias; `setDetail` decide cuál se dibuja (según el zoom de la cámara).
+ */
+export class Kit {
+  group = new THREE.Group();
+  private parts: KitPart[];
+  private detail: KitPart;
+  private light: KitPart | null;
+
+  constructor(name: ModelName, capacity: number, opts: { windowsByInstance?: boolean } = {}) {
+    this.detail = new KitPart(source(name), capacity, opts);
+    const l1 = cacheLod1.get(name);
+    this.light = l1 ? new KitPart(l1, capacity, opts) : null;
+    this.parts = this.light ? [this.detail, this.light] : [this.detail];
+    for (const p of this.parts) this.group.add(p.group);
+    this.setDetail(true);
+  }
+
+  /** true: versión detallada; false: versión ligera (si la pieza la tiene). */
+  setDetail(on: boolean) {
+    this.detail.group.visible = on || !this.light;
+    if (this.light) this.light.group.visible = !on;
+  }
+
+  reset() {
+    for (const p of this.parts) p.reset();
+  }
+
+  add(state: string, matrix: THREE.Matrix4): number {
+    let k = 0;
+    for (const p of this.parts) k = p.add(state, matrix);
+    return k;
+  }
+
+  setWindowColor(state: string, index: number, color: THREE.Color) {
+    for (const p of this.parts) p.setWindowColor(state, index, color);
+  }
+
+  commitWindows() {
+    for (const p of this.parts) p.commitWindows();
+  }
+
+  commit() {
+    for (const p of this.parts) p.commit();
   }
 }
 
