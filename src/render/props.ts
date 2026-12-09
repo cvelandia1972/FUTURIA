@@ -97,6 +97,11 @@ export class Forest {
     for (const k of [...this.kits, this.stumps]) this.group.add(k.group);
   }
 
+  /** Árboles y tocones detallados solo de cerca: de lejos no se distinguen y son miles. */
+  setDetail(on: boolean) {
+    for (const k of [...this.kits, this.stumps]) k.setDetail(on);
+  }
+
   /** density 0..1 (bosque/bosque máximo); dry 0..1 (fracción de árboles secos) */
   update(density: number, dry: number) {
     const n = this.spots.length;
@@ -205,6 +210,11 @@ export class Town {
 
   get capacity() {
     return this.lots.length;
+  }
+
+  setDetail(on: boolean) {
+    this.small.setDetail(on);
+    this.tall.setDetail(on);
   }
 
   /** houses 0..1 (fracción de lotes ocupados), abandon 0..1 */

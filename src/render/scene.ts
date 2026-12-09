@@ -22,6 +22,10 @@ export interface LifeFrame {
 const CHANNELS = ['arboles', 'nivelLago', 'sequedad', 'bruma', 'casas', 'hoteles', 'barcos', 'plantasAgua', 'molinos', 'abandono'] as const;
 
 export class IslandScene {
+  /** Zoom desde el que se dibujan los árboles detallados (arranca en 1,6). */
+  static readonly ZOOM_DETALLE_ARBOLES = 2.4;
+  /** Zoom desde el que se dibujan las casas detalladas. */
+  static readonly ZOOM_DETALLE_CASAS = 1.3;
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
   camera: THREE.OrthographicCamera;
@@ -340,6 +344,10 @@ export class IslandScene {
     this.hotels.setNight(night);
     this.desal.setNight(night);
     this.lamps.setNight(night, this.camera.zoom);
+    // Nivel de detalle según el zoom (cámara ortográfica: la distancia no cambia,
+    // el zoom sí). De lejos, versiones ligeras; de cerca, las detalladas.
+    this.forest.setDetail(this.camera.zoom >= IslandScene.ZOOM_DETALLE_ARBOLES);
+    this.town.setDetail(this.camera.zoom >= IslandScene.ZOOM_DETALLE_CASAS);
 
     // Olas
     const pos = this.water.geometry.attributes.position as THREE.BufferAttribute;
